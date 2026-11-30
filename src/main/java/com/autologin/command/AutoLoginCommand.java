@@ -3,8 +3,10 @@ package com.autologin.command;
 import com.autologin.config.AutoLoginConfig;
 import com.autologin.gui.AutoLoginConfigScreen;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -12,8 +14,16 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
 
 public class AutoLoginCommand {
+    private static LiteralArgumentBuilder<FabricClientCommandSource> literal(String name) {
+        return LiteralArgumentBuilder.literal(name);
+    }
+
+    private static <T> RequiredArgumentBuilder<FabricClientCommandSource, T> argument(String name, ArgumentType<T> type) {
+        return RequiredArgumentBuilder.argument(name, type);
+    }
+
     public static void register(CommandDispatcher<FabricClientCommandSource> dispatcher) {
-        dispatcher.register(ClientCommands.literal("autologin")
+        dispatcher.register(literal("autologin")
             // /autologin -> Mở bảng GUI cài đặt (hỗ trợ Cloth Config nếu có, hoặc Custom GUI)
             .executes(context -> {
                 Minecraft client = Minecraft.getInstance();
@@ -34,7 +44,7 @@ public class AutoLoginCommand {
                 return 1;
             })
             // /autologin gui -> Mở trực tiếp Custom GUI
-            .then(ClientCommands.literal("gui")
+            .then(literal("gui")
                 .executes(context -> {
                     Minecraft client = Minecraft.getInstance();
                     Screen current = com.autologin.util.ScreenHelper.getScreen(client);
@@ -43,7 +53,7 @@ public class AutoLoginCommand {
                 })
             )
             // /autologin config -> Mở cấu hình Cloth Config nếu có
-            .then(ClientCommands.literal("config")
+            .then(literal("config")
                 .executes(context -> {
                     Minecraft client = Minecraft.getInstance();
                     Screen current = com.autologin.util.ScreenHelper.getScreen(client);
@@ -64,8 +74,8 @@ public class AutoLoginCommand {
                 })
             )
             // /autologin set <password>
-            .then(ClientCommands.literal("set")
-                .then(ClientCommands.argument("password", StringArgumentType.greedyString())
+            .then(literal("set")
+                .then(argument("password", StringArgumentType.greedyString())
                     .executes(context -> {
                         String pass = StringArgumentType.getString(context, "password");
                         ServerData server = Minecraft.getInstance().getCurrentServer();
@@ -81,7 +91,7 @@ public class AutoLoginCommand {
                 )
             )
             // /autologin remove
-            .then(ClientCommands.literal("remove")
+            .then(literal("remove")
                 .executes(context -> {
                     ServerData server = Minecraft.getInstance().getCurrentServer();
                     if (server == null) {
@@ -98,7 +108,7 @@ public class AutoLoginCommand {
                 })
             )
             // /autologin status
-            .then(ClientCommands.literal("status")
+            .then(literal("status")
                 .executes(context -> {
                     ServerData server = Minecraft.getInstance().getCurrentServer();
                     String state = AutoLoginConfig.isEnabled() ? "§aBẬT" : "§cTẮT";

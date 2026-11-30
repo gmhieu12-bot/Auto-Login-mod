@@ -32,18 +32,29 @@ if (Test-Path $modsDir) {
         Move-Item -Path (Join-Path $modsDir "[vi_vn]-ukus-armor-hud-fabric-0.11.0mc26.1.jar") -Destination (Join-Path $disabledDir "[vi_vn]-ukus-armor-hud-fabric-0.11.0mc26.1.jar") -Force -ErrorAction SilentlyContinue
     }
 
-    # 3. Nhan dien phien ban Minecraft cua modpack (26.1.2 hay 26.2)
+    # 3. Nhan dien phien ban Minecraft cua modpack (26.1.2, 26.2 hay 1.21.11)
     $is26_1_2 = $false
-    $is26_2 = $false
+    $is26_2   = $false
+    $is1_21_11 = $false
 
     if (Get-ChildItem -Path $modsDir -Filter "*26.1.2*" -ErrorAction SilentlyContinue) {
         $is26_1_2 = $true
     } elseif (Get-ChildItem -Path $modsDir -Filter "*26.2*" -ErrorAction SilentlyContinue) {
         $is26_2 = $true
+    } elseif (Get-ChildItem -Path $modsDir -Filter "*1.21.11*" -ErrorAction SilentlyContinue) {
+        $is1_21_11 = $true
     }
 
     # Chon file JAR tuong ung trong build\libs\
-    $targetJarName = if ($is26_1_2) { "AutoLoginDialog-26.1.2-$modVersion.jar" } else { "AutoLoginDialog-26.2-$modVersion.jar" }
+    $targetJarName = if ($is26_1_2) {
+        "AutoLoginDialog-26.1.2-$modVersion.jar"
+    } elseif ($is26_2) {
+        "AutoLoginDialog-26.2-$modVersion.jar"
+    } elseif ($is1_21_11) {
+        "AutoLoginDialog-1.21.11-$modVersion.jar"
+    } else {
+        "AutoLoginDialog-26.1.2-$modVersion.jar"
+    }
     $jarToCopy = Get-ChildItem -Path "build\libs\$targetJarName" -ErrorAction SilentlyContinue | Select-Object -First 1
 
     if (!$jarToCopy) {

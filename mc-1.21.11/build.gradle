@@ -1,0 +1,91 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+    id 'maven-publish'
+}
+
+version = rootProject.mod_version
+group = rootProject.maven_group
+
+base {
+    archivesName = "AutoLoginDialog-1.21.11"
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        name = "Fabric"
+        url = "https://maven.fabricmc.net/"
+    }
+    maven {
+        name = "Terraformers"
+        url = "https://maven.terraformersmc.com/"
+    }
+    maven {
+        name = "Shedaniel"
+        url = "https://maven.shedaniel.me/"
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:1.21.11"
+    mappings loom.officialMojangMappings()
+    implementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:0.141.6+1.21.11"
+
+    modCompileOnly "com.terraformersmc:modmenu:17.0.1"
+    modCompileOnly "me.shedaniel.cloth:cloth-config-fabric:21.11.153"
+    compileOnly "com.google.code.gson:gson:2.11.0"
+
+    testImplementation "net.fabricmc:fabric-loader-junit:${rootProject.loader_version}"
+    testImplementation "org.junit.jupiter:junit-jupiter:5.11.0"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+    testRuntimeOnly "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7"
+    testImplementation "com.google.code.gson:gson:2.11.0"
+}
+
+sourceSets {
+    main {
+        // Per-subproject override sources come FIRST (AutoLoginConfigScreen 1.21.x version)
+        java.srcDirs = [
+            project.file("src/main/java"),
+            rootProject.file("src/main/java")
+        ]
+        resources.srcDirs = [rootProject.file("src/main/resources")]
+    }
+    test {
+        java.srcDirs = [rootProject.file("src/test/java")]
+    }
+}
+
+processResources {
+    inputs.property "version", project.version
+    filteringCharset = "UTF-8"
+
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version, "minecraft_dependency": "~1.21.11"
+    }
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events "passed", "skipped", "failed", "standardOut", "standardError"
+        exceptionFormat "full"
+        showStandardStreams = true
+    }
+}
+
+tasks.named('jar') {
+    dependsOn tasks.named('test')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 21
+    it.options.encoding = "UTF-8"
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}

@@ -13,6 +13,7 @@ logs/
 # Subproject build outputs
 mc-26.1.2/build/
 mc-26.2/build/
+mc-1.21.11/build/
 
 # Root build intermediate outputs
 build/tmp/
