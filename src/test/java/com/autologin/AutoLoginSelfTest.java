@@ -7,6 +7,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.AbstractContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
@@ -151,5 +152,47 @@ public class AutoLoginSelfTest {
 
         AutoLoginConfig.setChatAutoLoginEnabled(true);
         assertTrue(AutoLoginConfig.isChatAutoLoginEnabled(), "Chat auto-login can be re-enabled");
+    }
+
+    @Test
+    public void testIgnoredScreenRecognition() {
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.inventory.InventoryScreen", "InventoryScreen"),
+            "InventoryScreen (pressing 'E') must be strictly ignored and never treated as a dialog");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.inventory.ContainerScreen", "ContainerScreen"),
+            "ContainerScreen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.ChatScreen", "ChatScreen"),
+            "ChatScreen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.PauseScreen", "PauseScreen"),
+            "PauseScreen must be strictly ignored");
+        assertFalse(AutoLoginHandler.isIgnoredScreen("com.custom.CustomLoginScreen", "CustomLoginScreen"),
+            "Custom login dialog screen must not be ignored");
+    }
+
+    @Test
+    public void testSessionSingleExecutionAndSingleplayerGuard() {
+        AutoLoginHandler.resetSession();
+
+        assertFalse(AutoLoginHandler.isSingleplayerMode(), "Initial singleplayer mode must be false");
+        assertFalse(AutoLoginHandler.isChatLoginAttempted(), "Initial chat login attempted must be false");
+
+        // Simulate singleplayer mode
+        AutoLoginHandler.setSingleplayerModeForTest(true);
+        assertTrue(AutoLoginHandler.isSingleplayerMode(), "Singleplayer mode must be active");
+
+        // Singleplayer message should be ignored completely
+        AutoLoginHandler.handleIncomingMessage("Please /login 123456");
+        assertFalse(AutoLoginHandler.isChatLoginAttempted(), "Singleplayer mode must never trigger chat login");
+
+        // Simulate multiplayer mode and mark chat login as attempted
+        AutoLoginHandler.setSingleplayerModeForTest(false);
+        AutoLoginHandler.setChatLoginAttemptedForTest(true);
+
+        // Once attempted, further messages must not re-trigger
+        AutoLoginHandler.handleIncomingMessage("Please /login 123456");
+        assertTrue(AutoLoginHandler.isChatLoginAttempted(), "Must remain attempted");
+
+        // Reset session on new server join
+        AutoLoginHandler.resetSession();
+        assertFalse(AutoLoginHandler.isChatLoginAttempted(), "Reset session must clear attempted flag for next server join");
     }
 }

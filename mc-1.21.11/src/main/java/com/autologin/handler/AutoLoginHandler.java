@@ -21,32 +21,44 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AutoLoginHandler {
+    private static boolean singleplayerMode = false;
+    private static boolean sessionLoggedIn = false;
+    private static boolean dialogDetected = false;
+    private static boolean dialogHandled = false;
+    private static boolean chatLoginAttempted = false;
+    private static boolean chatLoginPending = false;
+    private static int chatLoginTicks = -1;
+    private static int dialogWaitingTicks = -1;
+    private static String chatCommandToSend = null;
+
     private static int pendingTicks = -1;
     private static Screen targetScreen = null;
 
-    private static boolean sessionLoggedIn = false;
-    private static boolean dialogHandled = false;
-    private static boolean chatLoginPending = false;
-    private static int chatLoginTicks = -1;
-    private static String chatCommandToSend = null;
-
     public static void init() {
         // Đặt lại trạng thái khi vào server hoặc ngắt kết nối
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> resetSession());
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> onServerJoin(client));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetSession());
 
-        // 1. Nhận diện và xử lý Dialog UI
+        // 1. Nhận diện và xử lý Dialog UI (chỉ hoạt động trên Multiplayer Server)
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (!AutoLoginConfig.isEnabled()) return;
+            if (singleplayerMode || !AutoLoginConfig.isEnabled()) return;
+            if (!isMultiplayer(client)) {
+                singleplayerMode = true;
+                return;
+            }
+
+            if (isIgnoredScreen(screen)) return;
 
             if (isLoginDialog(screen)) {
-                targetScreen = screen;
-                pendingTicks = AutoLoginConfig.getDelayTicks();
+                dialogDetected = true;
+                dialogWaitingTicks = -1; // Đã thấy Dialog, hủy fallback sang chat
                 chatLoginPending = false;
+                targetScreen = screen;
+                pendingTicks = Math.max(1, AutoLoginConfig.getDelayTicks());
             }
         });
 
-        // 2. Lắng nghe tin nhắn chat / system từ server (tự động nhập qua chat nếu không có Dialog)
+        // 2. Lắng nghe tin nhắn chat / system từ server (tự động nhập qua chat nếu server yêu cầu)
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             handleIncomingMessage(message.getString());
         });
@@ -57,6 +69,9 @@ public class AutoLoginHandler {
 
         // 3. Client tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (singleplayerMode) return;
+            if (!isMultiplayer(client)) return;
+
             // Xử lý Dialog UI
             if (pendingTicks > 0) {
                 pendingTicks--;
@@ -69,11 +84,25 @@ public class AutoLoginHandler {
                 }
             }
 
+            // Chờ xem có Dialog xuất hiện không sau khi vào server
+            // Nếu quá thời gian chờ (mặc định ~30-40 ticks) mà không có Dialog, tự động chuyển sang Chat Auto-Login đúng 1 lần
+            if (!dialogDetected && dialogWaitingTicks > 0) {
+                dialogWaitingTicks--;
+                if (dialogWaitingTicks == 0) {
+                    dialogWaitingTicks = -1;
+                    if (AutoLoginConfig.isEnabled() && AutoLoginConfig.isChatAutoLoginEnabled() && !chatLoginAttempted && !sessionLoggedIn) {
+                        triggerChatAutoLoginFallback(client);
+                    }
+                }
+            }
+
             // Xử lý Chat Auto-Login (nếu không có Dialog)
             if (chatLoginPending && chatLoginTicks > 0) {
                 chatLoginTicks--;
                 if (chatLoginTicks == 0) {
                     chatLoginPending = false;
+                    if (chatLoginAttempted || sessionLoggedIn || dialogHandled) return;
+
                     Screen active = com.autologin.util.ScreenHelper.getScreen(client);
                     if (isLoginDialog(active)) {
                         return;
@@ -84,14 +113,61 @@ public class AutoLoginHandler {
         });
     }
 
+    public static boolean isMultiplayer(Minecraft client) {
+        if (client == null) return false;
+        try {
+            if (client.hasSingleplayerServer() || client.isLocalServer() || client.isSingleplayer()) return false;
+            return client.getCurrentServer() != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static void onServerJoin(Minecraft client) {
+        resetSession();
+        if (!isMultiplayer(client)) {
+            singleplayerMode = true;
+            return;
+        }
+        singleplayerMode = false;
+
+        if (!AutoLoginConfig.isEnabled()) return;
+
+        // Bắt đầu đếm ngược chờ Dialog xuất hiện
+        if (AutoLoginConfig.isChatAutoLoginEnabled()) {
+            dialogWaitingTicks = Math.max(30, AutoLoginConfig.getDelayTicks() + 15);
+        }
+    }
+
     public static void resetSession() {
+        singleplayerMode = false;
         sessionLoggedIn = false;
+        dialogDetected = false;
         dialogHandled = false;
+        chatLoginAttempted = false;
         chatLoginPending = false;
         chatLoginTicks = -1;
+        dialogWaitingTicks = -1;
         chatCommandToSend = null;
         targetScreen = null;
         pendingTicks = -1;
+    }
+
+    public static void triggerChatAutoLoginFallback(Minecraft client) {
+        if (client == null || singleplayerMode || !isMultiplayer(client)) return;
+        if (sessionLoggedIn || dialogHandled || chatLoginAttempted || chatLoginPending) return;
+
+        ServerData server = client.getCurrentServer();
+        String serverIp = server != null ? server.ip : null;
+        String password = AutoLoginConfig.getPassword(serverIp);
+        if (password == null || password.isEmpty()) return;
+
+        if (chatCommandToSend == null) {
+            chatCommandToSend = "login " + password;
+        }
+
+        chatLoginPending = true;
+        chatLoginTicks = Math.max(5, AutoLoginConfig.getDelayTicks());
     }
 
     public static boolean isLoginSuccessMessage(String rawText) {
@@ -130,20 +206,24 @@ public class AutoLoginHandler {
 
     public static void handleIncomingMessage(String rawText) {
         if (rawText == null || rawText.isEmpty()) return;
+        if (singleplayerMode) return;
+        Minecraft client = Minecraft.getInstance();
+        if (!isMultiplayer(client)) return;
+
         if (!AutoLoginConfig.isEnabled() || !AutoLoginConfig.isChatAutoLoginEnabled()) return;
 
-        if (sessionLoggedIn || dialogHandled) return;
+        // Đã đăng nhập hoặc đã gửi lệnh chat rồi thì TUYỆT ĐỐI KHÔNG làm lại
+        if (sessionLoggedIn || dialogHandled || chatLoginAttempted || chatLoginPending) return;
 
         if (isLoginSuccessMessage(rawText)) {
             sessionLoggedIn = true;
+            chatLoginAttempted = true;
             chatLoginPending = false;
+            dialogWaitingTicks = -1;
             return;
         }
 
         if (isChatLoginPrompt(rawText)) {
-            Minecraft client = Minecraft.getInstance();
-            if (client == null) return;
-
             Screen active = com.autologin.util.ScreenHelper.getScreen(client);
             if (isLoginDialog(active)) return;
 
@@ -160,27 +240,89 @@ public class AutoLoginHandler {
                 chatCommandToSend = "login " + password;
             }
 
+            // Nhận diện được prompt thì hủy đếm ngược dialog, chuyển thẳng sang chat login
+            dialogWaitingTicks = -1;
             chatLoginPending = true;
             chatLoginTicks = Math.max(5, AutoLoginConfig.getDelayTicks());
         }
     }
 
     private static void executeChatSubmission(Minecraft client) {
-        if (client == null || client.player == null || client.player.connection == null) return;
-        if (chatCommandToSend == null || chatCommandToSend.isEmpty()) return;
+        if (client == null || client.player == null || client.player.connection == null) {
+            chatLoginPending = true;
+            chatLoginTicks = 5;
+            return;
+        }
+
+        if (chatLoginAttempted) return;
+
+        ServerData server = client.getCurrentServer();
+        String serverIp = server != null ? server.ip : null;
+        String password = AutoLoginConfig.getPassword(serverIp);
+        if (password == null || password.isEmpty()) {
+            chatLoginAttempted = true;
+            sendSystemNotification(client, "§c[AutoLogin] Chưa cài mật khẩu! Mở Mod Menu hoặc gõ lệnh: §e/autologin");
+            return;
+        }
+
+        if (chatCommandToSend == null || chatCommandToSend.isEmpty()) {
+            chatCommandToSend = "login " + password;
+        }
+
+        // ĐÁNH DẤU CHỈ GỬI ĐÚNG 1 LẦN DUY NHẤT TRONG SUỐT PHIÊN KẾT NỐI SERVER
+        chatLoginAttempted = true;
+        sessionLoggedIn = true;
 
         try {
             client.player.connection.sendCommand(chatCommandToSend);
-            sessionLoggedIn = true;
             String cmdName = chatCommandToSend.startsWith("register") ? "/register" : "/login";
-            sendSystemNotification(client, "§a[AutoLogin] Không phát hiện Dialog, đã tự động nhập lệnh " + cmdName + " qua chat!");
+            sendSystemNotification(client, "§a[AutoLogin] Không phát hiện Dialog, đã tự động chuyển sang nhập " + cmdName + " qua chat!");
         } catch (Throwable t) {
             t.printStackTrace();
         }
     }
 
+    public static boolean isIgnoredScreen(String className, String simpleName) {
+        if (className == null || simpleName == null) return true;
+
+        return simpleName.contains("Inventory")
+                || simpleName.contains("Container")
+                || simpleName.contains("Chest")
+                || simpleName.contains("Furnace")
+                || simpleName.contains("Crafting")
+                || simpleName.contains("Anvil")
+                || simpleName.contains("Enchant")
+                || simpleName.contains("Hopper")
+                || simpleName.contains("Dispenser")
+                || simpleName.contains("Dropper")
+                || simpleName.contains("Brewing")
+                || simpleName.contains("Beacon")
+                || simpleName.contains("Merchant")
+                || simpleName.contains("Villager")
+                || simpleName.contains("Chat")
+                || simpleName.contains("Pause")
+                || simpleName.contains("Options")
+                || simpleName.contains("Death")
+                || simpleName.contains("Disconnect")
+                || simpleName.contains("ReceivingLevel")
+                || simpleName.contains("Progress")
+                || simpleName.contains("Title")
+                || simpleName.contains("Multiplayer")
+                || simpleName.contains("SelectWorld")
+                || simpleName.contains("EditBox")
+                || simpleName.contains("Config")
+                || className.toLowerCase().contains("cloth")
+                || className.toLowerCase().contains("modmenu")
+                || className.toLowerCase().contains("autologin");
+    }
+
+    public static boolean isIgnoredScreen(Screen screen) {
+        if (screen == null) return true;
+        return isIgnoredScreen(screen.getClass().getName(), screen.getClass().getSimpleName());
+    }
+
     public static boolean isLoginTitle(String rawTitle) {
-        if (rawTitle == null) return false;
+        if (rawTitle == null || rawTitle.isEmpty()) return false;
         String title = rawTitle.toLowerCase();
         return title.contains("welcome back")
                 || title.contains("login")
@@ -191,7 +333,7 @@ public class AutoLoginHandler {
     }
 
     public static boolean isLoginDialog(Screen screen) {
-        if (screen == null) return false;
+        if (screen == null || isIgnoredScreen(screen)) return false;
 
         if (isLoginTitle(screen.getTitle().getString())) {
             return true;
@@ -280,7 +422,9 @@ public class AutoLoginHandler {
         if (clicked) {
             dialogHandled = true;
             sessionLoggedIn = true;
+            chatLoginAttempted = true; // Đã xử lý Dialog, tuyệt đối không chat login nữa
             chatLoginPending = false;
+            dialogWaitingTicks = -1;
             sendSystemNotification(client, "§a[AutoLogin] Đã tự động điền mật khẩu và ấn nút đăng nhập!");
         }
     }
@@ -331,4 +475,12 @@ public class AutoLoginHandler {
 
         return false;
     }
+
+    // Getters for testing
+    public static boolean isSingleplayerMode() { return singleplayerMode; }
+    public static void setSingleplayerModeForTest(boolean val) { singleplayerMode = val; }
+    public static boolean isSessionLoggedIn() { return sessionLoggedIn; }
+    public static boolean isChatLoginAttempted() { return chatLoginAttempted; }
+    public static void setChatLoginAttemptedForTest(boolean val) { chatLoginAttempted = val; }
+    public static boolean isDialogHandled() { return dialogHandled; }
 }
