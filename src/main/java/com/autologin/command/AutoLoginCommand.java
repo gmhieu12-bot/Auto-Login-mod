@@ -107,12 +107,25 @@ public class AutoLoginCommand {
                     return 1;
                 })
             )
+            // /autologin chat -> Bật / Tắt tự động đăng nhập qua chat
+            .then(literal("chat")
+                .executes(context -> {
+                    boolean newState = !AutoLoginConfig.isChatAutoLoginEnabled();
+                    AutoLoginConfig.setChatAutoLoginEnabled(newState);
+                    String stateStr = newState ? "§aBẬT" : "§cTẮT";
+                    context.getSource().sendFeedback(Component.literal("§b[AutoLogin] Đăng nhập qua thanh chat (khi không có Dialog): " + stateStr));
+                    return 1;
+                })
+            )
             // /autologin status
             .then(literal("status")
                 .executes(context -> {
                     ServerData server = Minecraft.getInstance().getCurrentServer();
                     String state = AutoLoginConfig.isEnabled() ? "§aBẬT" : "§cTẮT";
-                    context.getSource().sendFeedback(Component.literal("§b[AutoLogin] Trạng thái: " + state + " §7| Độ trễ: §e" + AutoLoginConfig.getDelayTicks() + " ticks"));
+                    String chatState = AutoLoginConfig.isChatAutoLoginEnabled() ? "§aBẬT" : "§cTẮT";
+                    context.getSource().sendFeedback(Component.literal(
+                        "§b[AutoLogin] Dialog: " + state + " §7| Chat: " + chatState + " §7| Độ trễ: §e" + AutoLoginConfig.getDelayTicks() + " ticks"
+                    ));
                     if (server != null) {
                         String pass = AutoLoginConfig.getPassword(server.ip);
                         if (pass != null) {

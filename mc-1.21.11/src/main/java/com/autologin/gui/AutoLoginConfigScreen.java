@@ -38,12 +38,18 @@ public class AutoLoginConfigScreen extends Screen {
         this.clearWidgets();
         int centerX = this.width / 2;
 
-        // 1. Nút Bật / Tắt Auto Login
+        // 1. Nút Bật / Tắt Auto Login Dialog & Chat
         Button toggleBtn = Button.builder(getEnabledText(), btn -> {
             AutoLoginConfig.setEnabled(!AutoLoginConfig.isEnabled());
             btn.setMessage(getEnabledText());
-        }).bounds(centerX - 155, 28, 150, 20).build();
+        }).bounds(centerX - 155, 28, 73, 20).build();
         this.addRenderableWidget(toggleBtn);
+
+        Button chatToggleBtn = Button.builder(getChatEnabledText(), btn -> {
+            AutoLoginConfig.setChatAutoLoginEnabled(!AutoLoginConfig.isChatAutoLoginEnabled());
+            btn.setMessage(getChatEnabledText());
+        }).bounds(centerX - 79, 28, 74, 20).build();
+        this.addRenderableWidget(chatToggleBtn);
 
         // 2. Chỉnh Delay Ticks (- / +)
         Button minusBtn = Button.builder(Component.literal("- Delay"), btn -> {
@@ -141,7 +147,11 @@ public class AutoLoginConfigScreen extends Screen {
     }
 
     private Component getEnabledText() {
-        return Component.literal("Trạng thái: " + (AutoLoginConfig.isEnabled() ? "§aBẬT" : "§cTẮT"));
+        return Component.literal("Dialog: " + (AutoLoginConfig.isEnabled() ? "§aBẬT" : "§cTẮT"));
+    }
+
+    private Component getChatEnabledText() {
+        return Component.literal("Chat: " + (AutoLoginConfig.isChatAutoLoginEnabled() ? "§aBẬT" : "§cTẮT"));
     }
 
     private Component getShowPassText() {

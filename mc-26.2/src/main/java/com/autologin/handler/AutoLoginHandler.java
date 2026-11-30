@@ -2,6 +2,8 @@ package com.autologin.handler;
 
 import com.autologin.config.AutoLoginConfig;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -23,17 +25,41 @@ public class AutoLoginHandler {
     private static int pendingTicks = -1;
     private static Screen targetScreen = null;
 
+    private static boolean sessionLoggedIn = false;
+    private static boolean dialogHandled = false;
+    private static boolean chatLoginPending = false;
+    private static int chatLoginTicks = -1;
+    private static String chatCommandToSend = null;
+
     public static void init() {
+        // Đặt lại trạng thái khi vào server hoặc ngắt kết nối
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> resetSession());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetSession());
+
+        // 1. Nhận diện và xử lý Dialog UI
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
             if (!AutoLoginConfig.isEnabled()) return;
 
             if (isLoginDialog(screen)) {
                 targetScreen = screen;
                 pendingTicks = AutoLoginConfig.getDelayTicks();
+                // Nếu xuất hiện Dialog thì hủy lệnh chat pending để ưu tiên Dialog
+                chatLoginPending = false;
             }
         });
 
+        // 2. Lắng nghe tin nhắn chat / system từ server (tự động nhập qua chat nếu không có Dialog)
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            handleIncomingMessage(message.getString());
+        });
+
+        ClientReceiveMessageEvents.CHAT.register((message, signedMessage, sender, params, receptionTimestamp) -> {
+            handleIncomingMessage(message.getString());
+        });
+
+        // 3. Client tick event
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            // Xử lý Dialog UI
             if (pendingTicks > 0) {
                 pendingTicks--;
                 if (pendingTicks == 0 && targetScreen != null) {
@@ -44,7 +70,115 @@ public class AutoLoginHandler {
                     targetScreen = null;
                 }
             }
+
+            // Xử lý Chat Auto-Login (nếu không có Dialog)
+            if (chatLoginPending && chatLoginTicks > 0) {
+                chatLoginTicks--;
+                if (chatLoginTicks == 0) {
+                    chatLoginPending = false;
+                    Screen active = com.autologin.util.ScreenHelper.getScreen(client);
+                    if (isLoginDialog(active)) {
+                        return;
+                    }
+                    executeChatSubmission(client);
+                }
+            }
         });
+    }
+
+    public static void resetSession() {
+        sessionLoggedIn = false;
+        dialogHandled = false;
+        chatLoginPending = false;
+        chatLoginTicks = -1;
+        chatCommandToSend = null;
+        targetScreen = null;
+        pendingTicks = -1;
+    }
+
+    public static boolean isLoginSuccessMessage(String rawText) {
+        if (rawText == null || rawText.isEmpty()) return false;
+        String text = rawText.toLowerCase();
+        return (text.contains("đăng nhập") || text.contains("dang nhap") || text.contains("login") || text.contains("xác thực"))
+                && (text.contains("thành công") || text.contains("thanh cong") || text.contains("successful") || text.contains("correct"));
+    }
+
+    public static boolean isChatLoginPrompt(String rawText) {
+        if (rawText == null || rawText.isEmpty()) return false;
+        String text = rawText.toLowerCase();
+
+        if (isLoginSuccessMessage(rawText)) return false;
+
+        return text.contains("/login")
+                || text.contains("/l ")
+                || text.contains("/dangnhap")
+                || text.contains("/xacthuc")
+                || text.contains("/register")
+                || text.contains("/reg ")
+                || text.contains("đăng nhập")
+                || text.contains("dang nhap")
+                || text.contains("mật khẩu")
+                || text.contains("mat khau")
+                || text.contains("xác thực")
+                || text.contains("xac thuc")
+                || text.contains("đăng ký")
+                || text.contains("dang ky")
+                || text.contains("please login")
+                || text.contains("please log in")
+                || text.contains("type /login")
+                || text.contains("use /login")
+                || text.contains("login with");
+    }
+
+    public static void handleIncomingMessage(String rawText) {
+        if (rawText == null || rawText.isEmpty()) return;
+        if (!AutoLoginConfig.isEnabled() || !AutoLoginConfig.isChatAutoLoginEnabled()) return;
+
+        if (sessionLoggedIn || dialogHandled) return;
+
+        if (isLoginSuccessMessage(rawText)) {
+            sessionLoggedIn = true;
+            chatLoginPending = false;
+            return;
+        }
+
+        if (isChatLoginPrompt(rawText)) {
+            Minecraft client = Minecraft.getInstance();
+            if (client == null) return;
+
+            Screen active = com.autologin.util.ScreenHelper.getScreen(client);
+            if (isLoginDialog(active)) return;
+
+            ServerData server = client.getCurrentServer();
+            String serverIp = server != null ? server.ip : null;
+            String password = AutoLoginConfig.getPassword(serverIp);
+            if (password == null || password.isEmpty()) return;
+
+            String textLower = rawText.toLowerCase();
+            if ((textLower.contains("/register") || textLower.contains("đăng ký") || textLower.contains("dang ky"))
+                    && !textLower.contains("/login") && !textLower.contains("đăng nhập") && !textLower.contains("dang nhap")) {
+                chatCommandToSend = "register " + password + " " + password;
+            } else {
+                chatCommandToSend = "login " + password;
+            }
+
+            chatLoginPending = true;
+            chatLoginTicks = Math.max(5, AutoLoginConfig.getDelayTicks());
+        }
+    }
+
+    private static void executeChatSubmission(Minecraft client) {
+        if (client == null || client.player == null || client.player.connection == null) return;
+        if (chatCommandToSend == null || chatCommandToSend.isEmpty()) return;
+
+        try {
+            client.player.connection.sendCommand(chatCommandToSend);
+            sessionLoggedIn = true;
+            String cmdName = chatCommandToSend.startsWith("register") ? "/register" : "/login";
+            sendSystemNotification(client, "§a[AutoLogin] Không phát hiện Dialog, đã tự động nhập lệnh " + cmdName + " qua chat!");
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
     }
 
     public static boolean isLoginTitle(String rawTitle) {
@@ -80,7 +214,6 @@ public class AutoLoginHandler {
             if (child instanceof EditBox eb) {
                 editBoxes.add(eb);
             } else if (child instanceof Button btn && !(child instanceof ImageButton)) {
-                // Bỏ qua ImageButton (nút cảnh báo [!] 20x20 trên góc phải tiêu đề DialogScreen)
                 buttons.add(btn);
             }
             if (child instanceof ContainerEventHandler nested) {
@@ -92,7 +225,6 @@ public class AutoLoginHandler {
     public static Button selectActionButton(List<Button> buttons) {
         if (buttons == null || buttons.isEmpty()) return null;
 
-        // Ưu tiên 1: Khớp từ khóa đăng nhập tiếng Việt / tiếng Anh (bao gồm "[ ĐĂNG NHẬP ]")
         for (Button btn : buttons) {
             String label = btn.getMessage().getString().toLowerCase();
             if (label.contains("đăng nhập") || label.contains("dang nhap")
@@ -104,7 +236,6 @@ public class AutoLoginHandler {
             }
         }
 
-        // Ưu tiên 2: Chọn nút đầu tiên không phải nút Hủy / Thoát / Quên mật khẩu
         for (Button btn : buttons) {
             String label = btn.getMessage().getString().toLowerCase();
             if (!label.contains("cancel") && !label.contains("hủy")
@@ -148,29 +279,28 @@ public class AutoLoginHandler {
 
         String password = AutoLoginConfig.getPassword(serverIp);
         if (password == null || password.isEmpty()) {
-            if (client.player != null) {
-                client.player.sendSystemMessage(
-                    Component.literal("§c[AutoLogin] Chưa cài mật khẩu! Mở Mod Menu hoặc gõ lệnh: §e/autologin")
-                );
-            }
+            sendSystemNotification(client, "§c[AutoLogin] Chưa cài mật khẩu! Mở Mod Menu hoặc gõ lệnh: §e/autologin");
             return;
         }
 
         boolean clicked = submitToContainer(screen, password);
-        if (client.player != null && clicked) {
-            client.player.sendSystemMessage(
-                Component.literal("§a[AutoLogin] Đã tự động điền mật khẩu và ấn nút đăng nhập!")
-            );
+        if (clicked) {
+            dialogHandled = true;
+            sessionLoggedIn = true;
+            chatLoginPending = false;
+            sendSystemNotification(client, "§a[AutoLogin] Đã tự động điền mật khẩu và ấn nút đăng nhập!");
         }
     }
 
-    /**
-     * Kích hoạt trực tiếp callback Button.OnPress của Minecraft 26.2
-     */
+    private static void sendSystemNotification(Minecraft client, String message) {
+        if (client != null && client.player != null) {
+            client.player.sendSystemMessage(Component.literal(message));
+        }
+    }
+
     public static boolean triggerButtonPress(Button button) {
         if (button == null) return false;
 
-        // Lớp 1: Truy cập trực tiếp field protected final Button.OnPress onPress trên class Button
         try {
             for (Field field : Button.class.getDeclaredFields()) {
                 if (Button.OnPress.class.isAssignableFrom(field.getType())) {
@@ -186,7 +316,6 @@ public class AutoLoginHandler {
             e.printStackTrace();
         }
 
-        // Lớp 2: Quét toàn bộ phương thức onPress (kể cả protected/private) trong cây kế thừa của Button
         Class<?> curr = button.getClass();
         while (curr != null && curr != Object.class) {
             for (Method m : curr.getDeclaredMethods()) {

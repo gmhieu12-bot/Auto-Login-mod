@@ -30,6 +30,14 @@ public class ClothConfigCompat {
                 .setSaveConsumer(AutoLoginConfig::setEnabled)
                 .build());
 
+        general.addEntry(entryBuilder.startBooleanToggle(
+                Component.literal("Tự động đăng nhập qua Chat"),
+                AutoLoginConfig.isChatAutoLoginEnabled())
+                .setDefaultValue(true)
+                .setTooltip(Component.literal("Nếu server không có bảng Dialog, tự động gửi lệnh /login <mật khẩu> qua thanh chat khi server yêu cầu."))
+                .setSaveConsumer(AutoLoginConfig::setChatAutoLoginEnabled)
+                .build());
+
         general.addEntry(entryBuilder.startIntSlider(
                 Component.literal("Độ trễ phản hồi (ticks)"),
                 AutoLoginConfig.getDelayTicks(),

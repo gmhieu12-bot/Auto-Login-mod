@@ -17,6 +17,7 @@ public class AutoLoginConfig {
 
     public static class ConfigData {
         public boolean enabled = true;
+        public boolean chatAutoLogin = true;
         public int delayTicks = 6;
         public String defaultPassword = "";
         public Map<String, String> passwords = new LinkedHashMap<>();
@@ -86,6 +87,15 @@ public class AutoLoginConfig {
 
     public static void setEnabled(boolean enabled) {
         DATA.enabled = enabled;
+        save();
+    }
+
+    public static boolean isChatAutoLoginEnabled() {
+        return DATA.chatAutoLogin;
+    }
+
+    public static void setChatAutoLoginEnabled(boolean enabled) {
+        DATA.chatAutoLogin = enabled;
         save();
     }
 

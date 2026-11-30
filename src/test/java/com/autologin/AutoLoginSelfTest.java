@@ -100,4 +100,56 @@ public class AutoLoginSelfTest {
         assertEquals("HaruPass2026", passwordBox.getValue(), "EditBox must be populated with the exact password");
         assertTrue(submitted.get(), "The '[ ĐĂNG NHẬP ]' button callback must be fired after filling the password");
     }
+
+    @Test
+    public void testChatLoginPromptRecognition() {
+        // Vietnamese prompts
+        assertTrue(AutoLoginHandler.isChatLoginPrompt("✦ | Vui lòng đăng nhập bằng lệnh: /login <mật khẩu>"),
+            "Must recognize Vietnamese /login chat prompt");
+        assertTrue(AutoLoginHandler.isChatLoginPrompt("Dùng lệnh /login <pass> để vào server"),
+            "Must recognize /login command prompt");
+        assertTrue(AutoLoginHandler.isChatLoginPrompt("Vui lòng nhập mật khẩu để xác thực tài khoản"),
+            "Must recognize Vietnamese natural password prompt");
+        assertTrue(AutoLoginHandler.isChatLoginPrompt("Dùng /register <pass> <pass> để tạo tài khoản"),
+            "Must recognize /register prompt");
+
+        // English prompts
+        assertTrue(AutoLoginHandler.isChatLoginPrompt("Please log in with /login <password>"),
+            "Must recognize English login prompt");
+        assertTrue(AutoLoginHandler.isChatLoginPrompt("Use /register <password> <password> to register"),
+            "Must recognize English register prompt");
+
+        // Non-prompts / Success messages
+        assertFalse(AutoLoginHandler.isChatLoginPrompt("Đăng nhập thành công! Chúc bạn chơi game vui vẻ."),
+            "Success message must not be treated as a prompt");
+        assertFalse(AutoLoginHandler.isChatLoginPrompt("Login successful! Welcome to the server."),
+            "English success message must not be treated as a prompt");
+        assertFalse(AutoLoginHandler.isChatLoginPrompt("Người chơi Steve đã tham gia trò chơi"),
+            "Normal join message must not be treated as a prompt");
+        assertFalse(AutoLoginHandler.isChatLoginPrompt("Chào mừng bạn quay trở lại!"),
+            "Welcome message without prompt must not trigger auto-login");
+
+        // Success message detector
+        assertTrue(AutoLoginHandler.isLoginSuccessMessage("Đăng nhập thành công!"),
+            "Must recognize Vietnamese login success message");
+        assertTrue(AutoLoginHandler.isLoginSuccessMessage("Login successful!"),
+            "Must recognize English login success message");
+    }
+
+    @Test
+    public void testChatAutoLoginConfig(@TempDir Path tempDir) {
+        File testConfig = tempDir.resolve("chat_autologin_test.json").toFile();
+        AutoLoginConfig.setCustomConfigFileForTest(testConfig);
+
+        assertTrue(AutoLoginConfig.isChatAutoLoginEnabled(), "Chat auto-login must be enabled by default");
+
+        AutoLoginConfig.setChatAutoLoginEnabled(false);
+        assertFalse(AutoLoginConfig.isChatAutoLoginEnabled(), "Chat auto-login must be disabled after toggle");
+
+        AutoLoginConfig.load();
+        assertFalse(AutoLoginConfig.isChatAutoLoginEnabled(), "Chat auto-login state must persist across reloads");
+
+        AutoLoginConfig.setChatAutoLoginEnabled(true);
+        assertTrue(AutoLoginConfig.isChatAutoLoginEnabled(), "Chat auto-login can be re-enabled");
+    }
 }
