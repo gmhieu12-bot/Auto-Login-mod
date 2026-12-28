@@ -40,13 +40,10 @@ public class AutoLoginHandler {
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> onServerJoin(client));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetSession());
 
-        // 1. Nhận diện và xử lý Dialog UI (chỉ hoạt động trên Multiplayer Server)
+        // 1. Nhận diện và xử lý Dialog UI (chỉ hoạt động khi đã vào Multiplayer Server và chưa đăng nhập)
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (singleplayerMode || !AutoLoginConfig.isEnabled()) return;
-            if (!isMultiplayer(client)) {
-                singleplayerMode = true;
-                return;
-            }
+            if (singleplayerMode || sessionLoggedIn || dialogHandled || !AutoLoginConfig.isEnabled()) return;
+            if (!isMultiplayer(client)) return;
 
             if (isIgnoredScreen(screen)) return;
 
@@ -78,7 +75,7 @@ public class AutoLoginHandler {
                 pendingTicks--;
                 if (pendingTicks == 0 && targetScreen != null) {
                     Screen active = com.autologin.util.ScreenHelper.getScreen(client);
-                    if (AutoLoginConfig.isEnabled() && active == targetScreen) {
+                    if (AutoLoginConfig.isEnabled() && active == targetScreen && !isIgnoredScreen(targetScreen)) {
                         executeSubmission(client, targetScreen);
                     }
                     targetScreen = null;
@@ -118,7 +115,7 @@ public class AutoLoginHandler {
         if (client == null) return false;
         try {
             if (client.hasSingleplayerServer() || client.isLocalServer()) return false;
-            return client.getCurrentServer() != null || client.isMultiplayerServer();
+            return client.getCurrentServer() != null;
         } catch (Throwable t) {
             return false;
         }
@@ -255,7 +252,7 @@ public class AutoLoginHandler {
             return;
         }
 
-        if (chatLoginAttempted) return;
+        if (singleplayerMode || !isMultiplayer(client) || chatLoginAttempted || sessionLoggedIn || dialogHandled) return;
 
         ServerData server = client.getCurrentServer();
         String serverIp = server != null ? server.ip : null;
@@ -285,6 +282,7 @@ public class AutoLoginHandler {
 
     public static boolean isIgnoredScreen(String className, String simpleName) {
         if (className == null || simpleName == null) return true;
+        String lowerClass = className.toLowerCase();
 
         return simpleName.contains("Inventory")
                 || simpleName.contains("Container")
@@ -309,12 +307,33 @@ public class AutoLoginHandler {
                 || simpleName.contains("Progress")
                 || simpleName.contains("Title")
                 || simpleName.contains("Multiplayer")
+                || simpleName.contains("EditServer")
+                || simpleName.contains("AddServer")
+                || simpleName.contains("ManageServer")
+                || simpleName.contains("DirectConnect")
+                || simpleName.contains("DirectJoin")
                 || simpleName.contains("SelectWorld")
+                || simpleName.contains("CreateWorld")
+                || simpleName.contains("EditWorld")
+                || simpleName.contains("Account")
+                || simpleName.contains("PackSelection")
+                || simpleName.contains("ConfirmScreen")
+                || simpleName.contains("SignEdit")
+                || simpleName.contains("BookEdit")
+                || simpleName.contains("CommandBlock")
+                || simpleName.contains("StructureBlock")
+                || simpleName.contains("JigsawBlock")
+                || simpleName.contains("SocialInteractions")
+                || simpleName.contains("Advancements")
+                || simpleName.contains("Stats")
+                || simpleName.contains("Report")
                 || simpleName.contains("EditBox")
                 || simpleName.contains("Config")
-                || className.toLowerCase().contains("cloth")
-                || className.toLowerCase().contains("modmenu")
-                || className.toLowerCase().contains("autologin");
+                || lowerClass.contains("cloth")
+                || lowerClass.contains("modmenu")
+                || lowerClass.contains("autologin")
+                || lowerClass.contains(".ias.")
+                || lowerClass.contains("viafabric");
     }
 
     public static boolean isIgnoredScreen(Screen screen) {
@@ -336,11 +355,7 @@ public class AutoLoginHandler {
     public static boolean isLoginDialog(Screen screen) {
         if (screen == null || isIgnoredScreen(screen)) return false;
 
-        if (isLoginTitle(screen.getTitle().getString())) {
-            return true;
-        }
-
-        if (screen instanceof DialogScreen<?>) {
+        if (isLoginTitle(screen.getTitle().getString()) || screen instanceof DialogScreen<?>) {
             List<EditBox> editBoxes = new ArrayList<>();
             List<Button> buttons = new ArrayList<>();
             scanWidgetsRecursively(screen, editBoxes, buttons);
@@ -396,14 +411,16 @@ public class AutoLoginHandler {
         List<Button> buttons = new ArrayList<>();
         scanWidgetsRecursively(root, editBoxes, buttons);
 
-        if (!editBoxes.isEmpty()) {
-            EditBox passwordBox = editBoxes.getFirst();
-            passwordBox.setValue(password);
-            if (Minecraft.getInstance() != null) {
-                try {
-                    passwordBox.setFocused(true);
-                } catch (Throwable ignored) {
-                }
+        if (editBoxes.isEmpty()) {
+            return false;
+        }
+
+        EditBox passwordBox = editBoxes.getFirst();
+        passwordBox.setValue(password);
+        if (Minecraft.getInstance() != null) {
+            try {
+                passwordBox.setFocused(true);
+            } catch (Throwable ignored) {
             }
         }
 
@@ -415,11 +432,18 @@ public class AutoLoginHandler {
     }
 
     private static void executeSubmission(Minecraft client, Screen screen) {
+        if (client == null || singleplayerMode || !isMultiplayer(client) || sessionLoggedIn || dialogHandled) return;
+        if (isIgnoredScreen(screen)) return;
+
         ServerData server = client.getCurrentServer();
         String serverIp = server != null ? server.ip : null;
 
         String password = AutoLoginConfig.getPassword(serverIp);
         if (password == null || password.isEmpty()) {
+            dialogHandled = true;
+            chatLoginAttempted = true;
+            chatLoginPending = false;
+            dialogWaitingTicks = -1;
             sendSystemNotification(client, "§c[AutoLogin] Chưa cài mật khẩu! Mở Mod Menu hoặc gõ lệnh: §e/autologin");
             return;
         }

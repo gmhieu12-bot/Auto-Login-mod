@@ -164,8 +164,37 @@ public class AutoLoginSelfTest {
             "ChatScreen must be strictly ignored");
         assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.PauseScreen", "PauseScreen"),
             "PauseScreen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.ManageServerScreen", "ManageServerScreen"),
+            "Add/Edit Server screen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.EditServerScreen", "EditServerScreen"),
+            "EditServerScreen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("net.minecraft.client.gui.screens.DirectJoinServerScreen", "DirectJoinServerScreen"),
+            "DirectJoinServerScreen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("ru.vidtu.ias.screen.AccountScreen", "AccountScreen"),
+            "In-Game Account Switcher screen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("ru.vidtu.ias.screen.OfflinePopupScreen", "OfflinePopupScreen"),
+            "IAS popup screen must be strictly ignored");
+        assertTrue(AutoLoginHandler.isIgnoredScreen("com.viaversion.viafabricplus.screen.impl.ProtocolSelectionScreen", "ProtocolSelectionScreen"),
+            "ViaFabricPlus screen must be strictly ignored");
         assertFalse(AutoLoginHandler.isIgnoredScreen("com.custom.CustomLoginScreen", "CustomLoginScreen"),
             "Custom login dialog screen must not be ignored");
+    }
+
+    @Test
+    public void testSubmitToContainerRequiresEditBox() {
+        AtomicBoolean clicked = new AtomicBoolean(false);
+        Button okBtn = Button.builder(Component.literal("OK"), b -> clicked.set(true)).bounds(0, 0, 100, 20).build();
+        AbstractContainerEventHandler buttonOnlyScreen = new AbstractContainerEventHandler() {
+            private final List<GuiEventListener> children = List.of(okBtn);
+            @Override
+            public List<? extends GuiEventListener> children() {
+                return children;
+            }
+        };
+
+        assertFalse(AutoLoginHandler.submitToContainer(buttonOnlyScreen, "Secret123"),
+            "Must NOT click buttons on screens that contain no EditBox password input");
+        assertFalse(clicked.get(), "Button callback must NOT fire when there is no EditBox");
     }
 
     @Test
